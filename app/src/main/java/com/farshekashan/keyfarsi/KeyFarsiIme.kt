@@ -1788,7 +1788,7 @@ class KeyFarsiIme : InputMethodService() {
             label.setSpan(RelativeSizeSpan(0.62f), primaryPunctuation.length + 1, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             label.setSpan(ForegroundColorSpan(if (prefs.getBoolean("dark", false)) Color.LTGRAY else Color.DKGRAY), primaryPunctuation.length + 1, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             text = label
-            textSize = 17f.
+            textSize = 17f
             setTextColor(fg)
             gravity = Gravity.CENTER
             maxLines = 2
