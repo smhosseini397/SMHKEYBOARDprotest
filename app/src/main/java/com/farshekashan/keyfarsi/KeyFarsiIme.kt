@@ -117,6 +117,21 @@ class KeyFarsiIme : InputMethodService() {
         catch (_: Exception) { emptyList() }
     }
 
+    private val englishDictionary: List<String> by lazy {
+        try { assets.open("en_words.txt").bufferedReader(Charsets.UTF_8).useLines { it.filter { w -> w.isNotBlank() }.toList() } }
+        catch (_: Exception) { emptyList() }
+    }
+
+    // First-character buckets keep prefix completion fast with the offline dictionaries.
+    private val persianPrefixIndex: Map<String, List<String>> by lazy { persianDictionary.groupBy { it.take(1) } }
+    private val englishPrefixIndex: Map<String, List<String>> by lazy { englishDictionary.groupBy { it.take(1) } }
+    private val persianSpellIndex: Map<Pair<Int, Char>, List<String>> by lazy {
+        persianDictionary.groupBy { it.length to (it.firstOrNull() ?: ' ') }
+    }
+    private val englishSpellIndex: Map<Pair<Int, Char>, List<String>> by lazy {
+        englishDictionary.groupBy { it.length to (it.firstOrNull() ?: ' ') }
+    }
+
     private val clipboard by lazy {
         getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     }
@@ -644,7 +659,7 @@ class KeyFarsiIme : InputMethodService() {
 
         // When the cursor is inside a known word (or immediately after it), offer
         // learned multi-word continuations such as «به حساب خودت».
-        if (currentWord.isNotBlank() && !isSensitiveInput() && !english) {
+        if (currentWord.isNotBlank() && !isSensitiveInput()) {
             val firstOptions = loadBigrams().optJSONObject(currentWord)
             if (firstOptions != null) {
                 val first = firstOptions.keys().asSequence()
@@ -660,12 +675,14 @@ class KeyFarsiIme : InputMethodService() {
         }
 
         val autoCorrect = prefs.getBoolean("auto_correct", true)
-        if (currentWord.isNotBlank() && !isSensitiveInput() && !english) {
+        if (currentWord.length >= 3 && !isSensitiveInput()) {
             val remembered = rememberedCorrection(currentWord)
-            val typoMatches = if (remembered != null) listOf(remembered) else
-                PersianSpellChecker.rank(currentWord, spellCandidates(getLastCompletedWords()))
+            val typoMatches = when {
+                remembered != null -> listOf(remembered)
+                hasDictionaryPrefix(currentWord) -> emptyList()
+                else -> PersianSpellChecker.rank(currentWord, spellCandidates(getLastCompletedWords()))
                     .take(3).map { it.word }
-            // تکمیل واژه و اصلاح غلط املایی هر دو فعال‌اند؛ حتی اگر کاربر واژه را کامل کرده باشد.
+            }
             suggestions.addAll(0, typoMatches.filterNot { it == currentWord || it in suggestions })
         }
         if (suggestions.size < 3 && currentWord.isNotBlank()) {
@@ -1958,14 +1975,15 @@ class KeyFarsiIme : InputMethodService() {
         val totalWordTime = if (wordStartTime == 0L) 0L else now - wordStartTime
         val isSlowTyping = totalWordTime > slowTypingThreshold
 
-        if (currentWord.length >= 2 && !english && !isSensitiveInput() && value == " ") {
+        if (currentWord.length >= 2 && !isSensitiveInput() && value == " ") {
             if (isKnownCorrectWord(currentWord)) learnWord(currentWord)
         }
 
-        if (autoCorrect && value == " " && currentWord.length >= 2 && !english && !isSensitiveInput() && !isSlowTyping) {
-            val ranked = PersianSpellChecker.rank(currentWord, spellCandidates(priorWords))
+        if (autoCorrect && value == " " && currentWord.length >= 3 && !isSensitiveInput() && !isSlowTyping && !isKnownCorrectWord(currentWord)) {
+            val candidates = spellCandidates(priorWords)
+            val ranked = PersianSpellChecker.rank(currentWord, candidates)
             val correction = rememberedCorrection(currentWord)
-                ?: PersianSpellChecker.confidentCorrection(currentWord, spellCandidates(priorWords), ranked)
+                ?: PersianSpellChecker.confidentCorrection(currentWord, candidates, ranked)
             if (correction != null && PersianSpellChecker.normalize(correction) != PersianSpellChecker.normalize(currentWord)) {
                 val beforeCursor = ic.getTextBeforeCursor(100, 0)?.toString().orEmpty()
                 val afterCursor = ic.getTextAfterCursor(100, 0)?.toString().orEmpty()
@@ -2205,7 +2223,7 @@ class KeyFarsiIme : InputMethodService() {
         val oldAfter = Regex("^[\\p{L}\\p{M}\\p{N}]+").find(after)?.value.orEmpty()
         val oldWord = oldBefore + oldAfter
         if (oldWord.isNotEmpty()) {
-            if (!newWord.contains(' ') && !english && !isSensitiveInput()) learnCorrection(oldWord, newWord)
+            if (!newWord.contains(' ') && !isSensitiveInput()) learnCorrection(oldWord, newWord)
             ic.deleteSurroundingText(oldBefore.length, oldAfter.length)
         }
         ic.commitText(newWord, 1)
@@ -2218,9 +2236,12 @@ class KeyFarsiIme : InputMethodService() {
     }
 
     private fun spellCandidates(previousWords: List<String>): Sequence<PersianSpellChecker.Candidate> {
+        val typed = getCurrentWord()
+        val englishWord = PersianSpellChecker.isEnglishWord(typed)
         val learned = loadLearnedWords()
         val previousWord = previousWords.firstOrNull().orEmpty()
-        val context = loadBigrams().optJSONObject(previousWord)
+        val context = loadBigrams().optJSONObject(PersianSpellChecker.normalize(previousWord))
+            ?: loadBigrams().optJSONObject(previousWord)
         val trigramKey = if (previousWords.size >= 2)
             "${PersianSpellChecker.normalize(previousWords[1])}\u001f${PersianSpellChecker.normalize(previousWords[0])}" else ""
         val trigramContext = if (trigramKey.isNotEmpty()) loadTrigrams().optJSONObject(trigramKey) else null
@@ -2230,14 +2251,26 @@ class KeyFarsiIme : InputMethodService() {
             contextFrequency = context?.optInt(word, 0) ?: 0,
             trigramFrequency = trigramContext?.optInt(PersianSpellChecker.normalize(word), 0) ?: 0
         )
-        val learnedCandidates = learned.keys().asSequence().map { w -> candidate(w, learned.optInt(w, 1)) }
-        val commonCandidates = commonWords.asSequence().map { w -> candidate(w, 8) }
-        val dictionaryCandidates = persianDictionary.asSequence().map { w -> candidate(w, 3) }
+        val learnedCandidates = learned.keys().asSequence()
+            .filter { PersianSpellChecker.isEnglishWord(it) == englishWord }
+            .map { w -> candidate(w, learned.optInt(w, 1)) }
+        val commonCandidates = (if (englishWord) commonEnglishWords else commonWords).asSequence()
+            .map { w -> candidate(w, if (englishWord) 12 else 8) }
+        val normalizedTyped = PersianSpellChecker.normalize(typed)
+        val first = normalizedTyped.firstOrNull()?.lowercaseChar()
+        val spellIndex = if (englishWord) englishSpellIndex else persianSpellIndex
+        val firstChars = if (first == null) emptySet() else PersianSpellChecker.keyboardNeighbors(first) + first
+        val possibleWords = if (first == null) emptyList() else {
+            (maxOf(2, normalizedTyped.length - 1)..(normalizedTyped.length + 1)).flatMap { length ->
+                firstChars.flatMap { ch -> spellIndex[length to ch].orEmpty() }
+            }
+        }
+        val dictionaryCandidates = possibleWords.asSequence().distinct().map { w -> candidate(w, 3) }
         return learnedCandidates + commonCandidates + dictionaryCandidates
     }
 
     private fun rememberedCorrection(typedWord: String): String? {
-        if (isSensitiveInput() || english) return null
+        if (isSensitiveInput()) return null
         val key = PersianSpellChecker.normalize(typedWord)
         if (key.isBlank()) return null
         return try {
@@ -2277,11 +2310,27 @@ class KeyFarsiIme : InputMethodService() {
 
     private fun findSuggestions(word: String): List<String> {
         if (word.isBlank()) return emptyList()
-        val normalized = word.lowercase()
+        val normalized = PersianSpellChecker.normalize(word)
+        val isEnglish = PersianSpellChecker.isEnglishWord(word)
         val learned = loadLearnedWords()
-        val learnedMatches = learned.keys().asSequence().filter { it.lowercase().startsWith(normalized) && it.lowercase() != normalized }.sortedByDescending { learned.optInt(it, 0) }.toList()
-        val common = commonWords.filter { it.startsWith(normalized) && it != normalized }
-        return (learnedMatches + common).distinct().take(3)
+        val learnedMatches = learned.keys().asSequence()
+            .filter { PersianSpellChecker.isEnglishWord(it) == isEnglish }
+            .filter { PersianSpellChecker.normalize(it).startsWith(normalized) && PersianSpellChecker.normalize(it) != normalized }
+            .sortedByDescending { learned.optInt(it, 0) }.toList()
+        val common = (if (isEnglish) commonEnglishWords else commonWords)
+            .filter { PersianSpellChecker.normalize(it).startsWith(normalized) && PersianSpellChecker.normalize(it) != normalized }
+        val index = if (isEnglish) englishPrefixIndex else persianPrefixIndex
+        val dictionaryMatches = (index[normalized.take(1)] ?: emptyList()).asSequence()
+            .filter { PersianSpellChecker.normalize(it).startsWith(normalized) && PersianSpellChecker.normalize(it) != normalized }
+            .take(12).toList()
+        return (learnedMatches + common + dictionaryMatches).distinct().take(3)
+    }
+
+    private fun hasDictionaryPrefix(word: String): Boolean {
+        val normalized = PersianSpellChecker.normalize(word)
+        if (normalized.length < 2) return true
+        val index = if (PersianSpellChecker.isEnglishWord(word)) englishPrefixIndex else persianPrefixIndex
+        return (index[normalized.take(1)] ?: emptyList()).any { PersianSpellChecker.normalize(it).startsWith(normalized) }
     }
 
     private fun learnWord(rawWord: String) {
@@ -2304,7 +2353,7 @@ class KeyFarsiIme : InputMethodService() {
     }
 
     private val normalizedDictionary: Set<String> by lazy {
-        (commonWords + persianDictionary).map { PersianSpellChecker.normalize(it) }.toSet()
+        (commonWords + commonEnglishWords + persianDictionary + englishDictionary).map { PersianSpellChecker.normalize(it) }.toSet()
     }
 
     private fun isKnownCorrectWord(word: String): Boolean {
@@ -2324,6 +2373,10 @@ class KeyFarsiIme : InputMethodService() {
         val variation = type and InputType.TYPE_MASK_VARIATION
         return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD || variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
     }
+
+    private val commonEnglishWords = listOf(
+        "the", "be", "to", "of", "and", "a", "in", "that", "have", "I", "it", "for", "not", "on", "with", "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say", "her", "she", "or", "an", "will", "my", "one", "all", "would", "there", "their", "what", "so", "up", "out", "if", "about", "who", "get", "which", "go", "me", "when", "make", "can", "like", "time", "no", "just", "him", "know", "take", "people", "into", "year", "your", "good", "some", "could", "them", "see", "other", "than", "then", "now", "look", "only", "come", "its", "over", "think", "also", "back", "after", "use", "two", "how", "our", "work", "first", "well", "way", "even", "new", "want", "because", "any", "these", "give", "day", "most", "us", "hello", "thanks", "please", "sorry", "okay", "yes", "maybe", "really", "very", "today", "tomorrow", "yesterday", "morning", "night", "help", "love", "home", "friend", "family", "message", "phone", "keyboard", "word", "words", "sentence", "language", "English", "Persian", "dictionary", "offline", "online", "learn", "learning", "predict", "suggestion", "suggestions", "typing", "write", "read", "settings", "backup", "restore", "download", "update"
+    )
 
     private val commonWords = listOf(
         "سلام","سلامتی","سلامت","خوب","خوبی","خوبه","ممنون","مرسی","بله","خیر","نه","آره","باشه","حتما","لطفا","خواهش","خواهشاً","دوست","دوستان","دوستت","دارم","ندارم","هستم","هستیم","هستند","امروز","فردا","دیروز","الان","بعدا","بعداً","خونه","خانه","کار","کارت","زندگی","خانواده","میشه","می‌شود","میتونم","می‌توانم","میخوام","می‌خواهم","میکنم","می‌کنم","باید","نباید","چرا","چطور","چگونه","کجا","کی","چی","چه","برای","از","به","با","در","این","اون","آن","همه","هیچ","خیلی","زیاد","کم","بیشتر","فارسی","انگلیسی","کیبورد","گوشی","موبایل","برنامه","پیام","متن","کلمه","حروف","the","this","that","there","their","hello","thanks","thank","you","your","good","great","what","when","where","how","please","have","with","from","will","would","could","should"
