@@ -1782,7 +1782,7 @@ class KeyFarsiIme : InputMethodService() {
     private fun punctuationKey(bg: Int, fg: Int): TextView {
         val longPressDelay = prefs.getInt("long_press_delay", 400).coerceIn(150, 1200).toLong()
         return TextView(this).apply {
-            val primaryPunctuation = if (english) "؟" else "."
+            val primaryPunctuation = if (english) "." else "؟"
             val secondaryPunctuation = if (english) "/" else "."
             val label = SpannableString("$primaryPunctuation\n$secondaryPunctuation")
             label.setSpan(RelativeSizeSpan(0.62f), primaryPunctuation.length + 1, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
