@@ -222,21 +222,21 @@ class SettingsActivity : Activity() {
 
         outer.addView(sectionTitle("پشتیبان‌گیری و بازیابی"))
         outer.addView(TextView(this).apply {
-            text = "اندازه‌ها، ارتفاع و عرض کلیدها، چیدمان، ادغام حروف، پوسته، رنگ‌ها و سایر تنظیمات در یک فایل جداگانه ذخیره می‌شود. این پشتیبان مستقل از اطلاعات یادگیری است و آن‌ها را تغییر نمی‌دهد."
+            text = "پشتیبان کامل شامل تنظیمات، اندازه و چیدمان کلیدها، پوسته و رنگ‌ها، کلمات یادگرفته‌شده، اصلاحات شخصی و آمار پیش‌بینی است. فایل‌های قدیمی تنظیمات و یادگیری نسخه‌های قبلی نیز برای بازیابی پشتیبانی می‌شوند. محتوای کلیپ‌بورد به دلایل حریم خصوصی صادر نمی‌شود."
             textSize = 14f
             setTextColor(0xFF514B5D.toInt())
             setPadding(0, dp(4), 0, dp(10))
         })
         outer.addView(Button(this).apply {
-            text = "تهیه پشتیبان تنظیمات کیبورد"
+            text = "تهیه پشتیبان کامل (تنظیمات + یادگیری)"
             setOnClickListener { createSettingsBackup() }
         }, match())
         outer.addView(Button(this).apply {
-            text = "بازیابی تنظیمات از فایل پشتیبان"
+            text = "بازیابی پشتیبان کامل یا فایل قدیمی"
             setOnClickListener { openSettingsBackup() }
         }, match())
         outer.addView(TextView(this).apply {
-            text = "فایل با نام SMHKeyboard-Settings-تاریخ.json ذخیره می‌شود."
+            text = "فایل با نام SMHKeyboard-PRO-Full-تاریخ.json ذخیره می‌شود؛ پشتیبان‌های قدیمی SMHKeyboard-Settings و KeyFarsi-Learning نیز قابل بازیابی هستند."
             textSize = 12f
             setTextColor(0xFF6B6475.toInt())
             setPadding(0, dp(4), 0, dp(16))
@@ -250,11 +250,11 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(4), 0, dp(10))
         })
         outer.addView(Button(this).apply {
-            text = "تهیه فایل پشتیبان یادگیری"
+            text = "تهیه پشتیبان جداگانه یادگیری"
             setOnClickListener { createLearningBackup() }
         }, match())
         outer.addView(Button(this).apply {
-            text = "بازیابی یادگیری از فایل پشتیبان"
+            text = "بازیابی و ادغام فایل یادگیری قدیمی یا جدید"
             setOnClickListener { openLearningBackup() }
         }, match())
         outer.addView(TextView(this).apply {
@@ -402,11 +402,11 @@ class SettingsActivity : Activity() {
             when (requestCode) {
                 REQUEST_EXPORT_SETTINGS -> {
                     SettingsBackup.write(this, uri)
-                    Toast.makeText(this, "پشتیبان تنظیمات ذخیره شد", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "پشتیبان کامل تنظیمات و یادگیری ذخیره شد", Toast.LENGTH_LONG).show()
                 }
                 REQUEST_IMPORT_SETTINGS -> {
                     val count = SettingsBackup.read(this, uri)
-                    Toast.makeText(this, "$count تنظیم بازیابی شد؛ کیبورد را یک‌بار ببند و دوباره باز کن.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "$count بخش تنظیمات/یادگیری بازیابی و با داده‌های فعلی ادغام شد؛ کیبورد را یک‌بار ببند و دوباره باز کن.", Toast.LENGTH_LONG).show()
                     recreate()
                 }
                 REQUEST_EXPORT_LEARNING -> {
